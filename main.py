@@ -1,121 +1,137 @@
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import JSONResponse
-from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
-from typing import List
+from typing import List, Optional
 
-# 1. Inicialización con metadatos para la documentación OpenAPI / Swagger
 app = FastAPI(
-    title="API de Inventario de Videojuegos",
-    description="API RESTful con operaciones CRUD, validación y manejo de errores.",
+    title="API de Inventario de Maquillaje",
+    description="API RESTful para gestionar productos cosméticos con validación de datos y manejo de códigos de estado HTTP.",
     version="1.0.0"
 )
 
-# 2. Esquemas JSON de entrada, salida y errores (Pydantic)
-class MensajeError(BaseModel):
-    detail: str = Field(..., example="Descripción del error")
+# --- MODELOS PYDANTIC ---
+class ProductoBase(BaseModel):
+    nombre: str = Field(..., min_length=2, example="Labial Líquido Matte")
+    marca: str = Field(..., min_length=2, example="Rare Beauty")
+    categoria: str = Field(..., example="Labios")
+    tono: str = Field(..., example="Ruby Red")
+    precio: float = Field(..., gt=0, example=520.00)
+    stock: int = Field(..., ge=0, example=25)
 
-class VideojuegoBase(BaseModel):
-    titulo: str = Field(..., min_length=1, example="The Legend of Zelda")
-    plataforma: str = Field(..., example="Nintendo Switch")
-    precio: float = Field(..., gt=0, example=59.99)
-    stock: int = Field(..., ge=0, example=15)
-
-class Videojuego(VideojuegoBase):
+class Producto(ProductoBase):
     id: int
 
-# Base de datos simulada en memoria
-inventario_db: List[Videojuego] = [
-    Videojuego(id=1, titulo="Elden Ring", plataforma="PC", precio=59.99, stock=10),
-    Videojuego(id=2, titulo="God of War Ragnarök", plataforma="PS5", precio=69.99, stock=5)
+class MensajeError(BaseModel):
+    detail: str
+
+# --- BASE DE DATOS SIMULADA EN MEMORIA ---
+inventario_db: List[Producto] = [
+    Producto(id=1, nombre="Soft Pinch Liquid Blush", marca="Rare Beauty", categoria="Rostro", tono="Happy", precio=590.00, stock=15),
+    Producto(id=2, nombre="Lash Sensational Sky High", marca="Maybelline", categoria="Ojos", tono="Very Black", precio=249.00, stock=40),
+    Producto(id=3, nombre="Fenty Glow Universal Lip Luminizer", marca="Fenty Beauty", categoria="Labios", tono="Fenty Glow", precio=540.00, stock=12)
 ]
+contador_id = 4
 
-# Manejador para convertir errores de datos inválidos en código 400 Bad Request
-@app.exception_handler(RequestValidationError)
-async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    return JSONResponse(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        content={"detail": "Datos de entrada inválidos o incompletos"}
-    )
+# --- ENDPOINTS (CRUD + CÓDIGOS HTTP) ---
 
-# --- OPERACIONES CRUD ---
-
-# READ (Todos) -> Código 200 OK
 @app.get(
-    "/videojuegos",
-    response_model=List[Videojuego],
+    "/productos",
+    response_model=List[Producto],
     status_code=status.HTTP_200_OK,
-    responses={500: {"model": MensajeError}},
-    tags=["Videojuegos"]
+    summary="Obtener todos los productos de maquillaje"
 )
-def obtener_videojuegos():
+def listar_productos():
     return inventario_db
 
-# READ (Uno por ID) -> Código 200 OK o 404 Not Found
-@app.get(
-    "/videojuegos/{juego_id}",
-    response_model=Videojuego,
-    status_code=status.HTTP_200_OK,
-    responses={404: {"model": MensajeError}, 500: {"model": MensajeError}},
-    tags=["Videojuegos"]
-)
-def obtener_videojuego(juego_id: int):
-    for juego in inventario_db:
-        if juego.id == juego_id:
-            return juego
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Videojuego no encontrado")
 
-# CREATE -> Código 201 Created o 400 Bad Request
-@app.post(
-    "/videojuegos",
-    response_model=Videojuego,
-    status_code=status.HTTP_201_CREATED,
-    responses={400: {"model": MensajeError}, 500: {"model": MensajeError}},
-    tags=["Videojuegos"]
+@app.get(
+    "/productos/{producto_id}",
+    response_model=Producto,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"model": MensajeError}},
+    summary="Buscar un producto por su ID"
 )
-def crear_videojuego(nuevo_juego: VideojuegoBase):
-    for juego in inventario_db:
-        if juego.titulo.lower() == nuevo_juego.titulo.lower() and juego.plataforma.lower() == nuevo_juego.plataforma.lower():
+def obtener_producto(producto_id: int):
+    for item in inventario_db:
+        if item.id == producto_id:
+            return item
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"El producto con ID {producto_id} no existe en el inventario."
+    )
+
+
+@app.post(
+    "/productos",
+    response_model=Producto,
+    status_code=status.HTTP_201_CREATED,
+    responses={400: {"model": MensajeError}},
+    summary="Agregar un nuevo producto de maquillaje"
+)
+def crear_producto(producto: ProductoBase):
+    global contador_id
+    # Validación extra (400 Bad Request) si se intenta registrar un producto duplicado (mismo nombre, marca y tono)
+    for item in inventario_db:
+        if (
+            item.nombre.lower() == producto.nombre.lower()
+            and item.marca.lower() == producto.marca.lower()
+            and item.tono.lower() == producto.tono.lower()
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Este videojuego ya existe en esa plataforma."
+                detail="Este producto con la misma marca y tono ya está registrado."
             )
-    nuevo_id = max([j.id for j in inventario_db], default=0) + 1
-    juego_creado = Videojuego(id=nuevo_id, **nuevo_juego.model_dump())
-    inventario_db.append(juego_creado)
-    return juego_creado
 
-# UPDATE -> Código 200 OK o 404 Not Found
+    nuevo_producto = Producto(id=contador_id, **producto.dict())
+    inventario_db.append(nuevo_producto)
+    contador_id += 1
+    return nuevo_producto
+
+
 @app.put(
-    "/videojuegos/{juego_id}",
-    response_model=Videojuego,
+    "/productos/{producto_id}",
+    response_model=Producto,
     status_code=status.HTTP_200_OK,
-    responses={400: {"model": MensajeError}, 404: {"model": MensajeError}, 500: {"model": MensajeError}},
-    tags=["Videojuegos"]
+    responses={404: {"model": MensajeError}},
+    summary="Actualizar datos o stock de un producto"
 )
-def actualizar_videojuego(juego_id: int, datos_actualizados: VideojuegoBase):
-    for index, juego in enumerate(inventario_db):
-        if juego.id == juego_id:
-            juego_editado = Videojuego(id=juego_id, **datos_actualizados.model_dump())
-            inventario_db[index] = juego_editado
-            return juego_editado
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Videojuego no encontrado para actualizar")
+def actualizar_producto(producto_id: int, producto_actualizado: ProductoBase):
+    for index, item in enumerate(inventario_db):
+        if item.id == producto_id:
+            actualizado = Producto(id=producto_id, **producto_actualizado.dict())
+            inventario_db[index] = actualizado
+            return actualizado
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Producto no encontrado para actualizar."
+    )
 
-# DELETE -> Código 200 OK o 404 Not Found
+
 @app.delete(
-    "/videojuegos/{juego_id}",
+    "/productos/{producto_id}",
     status_code=status.HTTP_200_OK,
-    responses={404: {"model": MensajeError}, 500: {"model": MensajeError}},
-    tags=["Videojuegos"]
+    responses={404: {"model": MensajeError}},
+    summary="Eliminar un producto del inventario"
 )
-def eliminar_videojuego(juego_id: int):
-    for index, juego in enumerate(inventario_db):
-        if juego.id == juego_id:
+def eliminar_producto(producto_id: int):
+    for index, item in enumerate(inventario_db):
+        if item.id == producto_id:
             inventario_db.pop(index)
-            return {"mensaje": f"Videojuego con ID {juego_id} eliminado correctamente"}
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Videojuego no encontrado para eliminar")
+            return {"mensaje": f"Producto '{item.nombre}' eliminado correctamente."}
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Producto no encontrado para eliminar."
+    )
 
-# Endpoint extra para demostrar manejo de error 500 si el profesor lo pide probar
-@app.get("/simular-error", responses={500: {"model": MensajeError}}, tags=["Pruebas"])
+
+@app.get(
+    "/simular-error",
+    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+    responses={500: {"model": MensajeError}},
+    summary="Simular un fallo interno del servidor (Código 500)"
+)
 def simular_error():
-    raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error interno simulado del servidor")
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Error interno del servidor al procesar el inventario de cosméticos."}
+    )
